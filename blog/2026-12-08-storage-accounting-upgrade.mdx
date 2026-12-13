@@ -1,0 +1,60 @@
+---
+slug: storage-accounting-upgrade
+title: 'Insight: A Closer Look at the Storage Accounting Upgrade'
+description: 'Why Atlas is changing provider accounting and how missing replicas are handled.'
+tags: [insight,testnet]
+---
+
+The next Atlas Protocol upgrade addresses a problem we found while looking at the testnet's storage data: the files assigned to a provider didn't add up to that provider's reported storage usage.
+
+That number matters. The chain uses `space_used` to track a provider's assigned capacity and calculate its storage rewards. If the counter drifts away from the files assigned to the provider, both the capacity figures and reward calculations can be wrong.
+
+Investigating that discrepancy led us to another question: how should Atlas account for a replica while no provider is storing it, without making the chain repeatedly scan a growing list of missing replicas?
+
+Here's what changed, and why.
+
+## The discrepancy
+
+Atlas periodically challenges storage providers to prove they still hold their assigned files. Shortly before entering testnet, we added the concept of an unstable provider as a last-minute change to give providers a second chance after a missed proof. The first miss marks a provider as unstable for that file, while a second consecutive miss removes it from the file.
+
+The bug came from an older `space_used` deduction that wasn't removed when the unstable-provider behavior was added. We also didn't yet have tests covering how the new two-miss flow interacted with provider capacity accounting. As a result, the chain reduced a provider's `space_used` after the first miss, even though the provider was still assigned to the file. If the provider later submitted a successful proof, the unstable flag could be cleared without restoring the bytes that had been deducted. A second miss could reduce the counter again.
+
+This left the file assignment and the capacity counter telling different stories.
+
+The new behavior keeps those responsibilities separate. The first miss still marks the provider unstable and applies a reward penalty, but the file stays in its assigned capacity. A successful subsequent proof clears the unstable flag. If the provider misses again, the chain removes it from the file and subtracts its assigned bytes.
+
+When a removal leaves a file with fewer replicas than requested, the file becomes a **`STRAY`**: it still exists on the network, but needs another provider. If no providers remain, it becomes `DEAD`.
+
+## Paying for a missing replica
+
+Storage payments enter a shared pool alongside storage credits. Provider rewards are calculated from the bytes stored over time and the pool's ATL-per-credit ratio. Atlas also has a protocol-owned liquidity account, or POL, which can receive the allocation for time a replica went unserved.
+
+Previously, `RewardStrays` iterated over the network's stray files during every reward round. That meant the work done in a reward block grew with the number of strays. Providers may normally pick them up quickly, but an outage or lack of redundant capacity could leave a large backlog at once. Repeatedly scanning that backlog would put more work on validators precisely when the network is trying to recover.
+
+We considered removing stray-to-POL payments altogether. Instead, the upgrade removes `RewardStrays` and moves that accounting to an event the chain already handles: a new provider claiming a replica. POL remains part of the system, without a recurring scan of every missing file.
+
+The new approach accounts for a missing replica when a new provider successfully claims it:
+
+1. A replica that has never had a provider is considered missing from the file's upload time.
+2. If an assigned provider is removed after a second missed proof, the chain records when that replica became vacant.
+3. When a new provider proves and claims a missing replica, the chain calculates the file size multiplied by the time that slot was missing. It sends that allocation's ATL value to POL at the pool's current ratio and fills the slot.
+
+Each successful new-provider proof fills one slot. Routine challenge proofs from providers already assigned to the file don't trigger this payment. If several replicas are missing, their start times can differ; the chain fills the oldest missing slot first. The new provider's reward accounting starts when it takes the file, so it doesn't earn for the time before its claim.
+
+The POL payment uses the storage pool's ATL-per-credit ratio at claim time. The corresponding credits are deducted from the pool as the ATL is sent to POL, keeping the two sides of that distribution aligned, subject to rounding. This preserves a role for POL while tying the accounting to an actual replica assignment.
+
+The tradeoff is that a missing slot that is never claimed does not trigger a POL payment. Its unused ATL and credits remain in the storage pool rather than being redirected. A claim for an expired subscription cleans up the file instead of paying POL for time after expiry.
+
+## Subscription and input fixes
+
+The upgrade also tightens a few parts of the storage purchase and subscription flow:
+
+- **Subscription extensions update their expiry index.** Previously, an extended subscription could retain its old expiry entry and be processed at the original end time.
+- **File sizes must be positive.** A negative file size could distort subscription usage and credit accounting.
+- **Storage purchases and size increases use whole decimal GBs.** The minimum new purchase remains 1 GB for 1 day. Previously, a fractional-GB request could be priced using a rounded-down whole-GB value while credits were calculated from the full byte count.
+
+## What happens next
+
+The upgrade is being prepared for testnet. Validators will need to run the release that includes the upgrade handler at the scheduled height; the upgrade plan and release details will be shared separately.
+
+We'll be watching provider usage, proof handling, and the storage reward pool after the upgrade. This is testnet work: finding inconsistencies early, understanding their cause, and making the accounting easier to reason about before mainnet.

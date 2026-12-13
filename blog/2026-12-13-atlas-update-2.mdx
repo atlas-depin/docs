@@ -1,0 +1,49 @@
+---
+slug: atlas-log-2
+title: 'Dev Log #2: Scalability for any Situation'
+description: 'Digging deeper for bugs and edge-cases that could do damage'
+image: /img/blog/dev-log-header.png
+tags: [updates]
+hide_table_of_contents: true
+---
+
+<img
+  className="dev-log-header"
+  src="/img/blog/dev-log-header.png"
+  alt="Illustration of connected cloud storage, code, and server infrastructure"
+/>
+
+Hi everyone,
+
+We've spent most of the past couple of weeks 
+hunting bugs that were not seen on the devnet, and identifying edge cases that could impact the scalability
+of the blockchain network. A special thanks to storage providers; without you, we wouldn't have caught 
+certain issues on the testnet.
+
+## Testnet Upgrade SOON™
+
+A testnet upgrade is being prepared, to fix a bug that caused providers' reported storage usage to drift away from their actual file assignments. 
+A missed proof was reducing the usage counter too early, even though the provider was still assigned to the file. 
+The upgrade fixes that behavior and recalculates provider usage from the files currently on-chain.
+
+We're also changing how the network accounts for missing replicas. Instead of scanning every stray file each reward round, 
+the chain accounts for their missing time when a provider claims a replica, or a file is cleaned up. 
+The corresponding allocation can still go to protocol-owned liquidity (POL), while avoiding a recurring scan that could become expensive under certain edge-cases as the network grows.
+
+Read the [storage accounting upgrade post](/blog/storage-accounting-upgrade) for the full explanation.
+
+Validators will need to update their nodes at a scheduled height; we'll share the release and upgrade details when everything is tested & ready.  
+
+## New Project: Oculux
+
+Oculux is a browser media player project built for decentralized storage. Its Video.js plugin lets
+applications play videos stored on Atlas without having to download the entire file first.
+
+With this solution, any existing website will be able to stream video of any size from Atlas DePIN within seconds.
+Oculux is also compatible with Private/Encrypted videos.
+
+A working prototype has been tested, and this solution will open up an unlimited number of opportunities for Atlas DePIN.
+
+---
+
+Thanks for reading and thank you for your continued support! Cheers 🍻
